@@ -115,9 +115,14 @@ export function handleAppointmentStream(twilio, { forwardToListeners, broadcastT
     agent.on('error', () => {
       failureCode = 'agent_connection_failed';
       console.error('[appointments] Agent connection failed');
-      twilio.close();
     });
-    agent.on('close', () => { if (twilio.readyState === WebSocket.OPEN) twilio.close(); });
+    agent.on('close', () => {
+      if (closed) return;
+      // Losing the AI session must not hang up the patient's call; an operator can take over.
+      failureCode ||= 'agent_connection_failed';
+      pendingAudio.length = 0;
+      persist();
+    });
   }
 
   twilio.on('message', raw => {
@@ -130,7 +135,7 @@ export function handleAppointmentStream(twilio, { forwardToListeners, broadcastT
     });
     else if (msg.event === 'media' && msg.media?.payload) {
       if (agent?.readyState === WebSocket.OPEN) agent.send(JSON.stringify({ user_audio_chunk: msg.media.payload }));
-      else if (pendingAudio.length < 100) pendingAudio.push(msg.media.payload);
+      else if (!failureCode && pendingAudio.length < 100) pendingAudio.push(msg.media.payload);
       if (callId) forwardToListeners(callId, msg.media.payload, 'inbound');
     } else if (msg.event === 'stop') finish();
   });
